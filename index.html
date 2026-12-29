@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Koi to Butterfly, Dragon & New Year 2027</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #05090f;
+    overflow: hidden;
+    font-family: "Tahoma", "Segoe UI", "Arial", sans-serif;
+    touch-action: manipulation;
+  }
+  .wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    box-shadow: 0 0 40px rgba(40, 140, 255, 0.15);
+    cursor: pointer;
+  }
+  .controls {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    z-index: 10;
+    background: rgba(8, 16, 28, 0.65);
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(130, 195, 255, 0.25);
+    backdrop-filter: blur(6px);
+  }
+  .controls button {
+    background: rgba(25, 55, 90, 0.6);
+    color: #e2f2ff;
+    border: 1px solid rgba(130, 195, 255, 0.35);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .controls button:active {
+    transform: scale(0.96);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="scene" width="960" height="640"></canvas>
+</div>
+<div class="controls">
+  <button id="btnPause">إيقاف</button>
+  <button id="btnNext">تقديم</button>
+  <button id="btnGlow">التوهج: ON</button>
+  <button id="btnReset">إعادة</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  const WIDTH = 960;
+  const HEIGHT = 640;
+  const TAU = Math.PI * 2;
+  const SKIM_CYCLE_SECONDS = 18.0;
+
+  const START_DATE = new Date(2026, 4, 10, 0, 0, 0); // 2026-05-10
+  const NEW_YEAR_2027 = new Date(2027, 0, 1, 0, 0, 0); // 2027-01-01
+
+  const WISH_WORDS = [
+    "كل", "سنة", "وانتي", "طيبة", "وان", "شاء", "الله",
+    "تكون", "سنة", "سعيدة", "عليكي", "وتفرحي", "وتحققي", "كل", "امانيكي"
+  ];
+  const PEACE_SENTENCE = "ان شاء الله ندخل السنة بدون زعل من بعض";
+
+  let showGlow = true;
+  let paused = false;
+  let elapsed = 0;
+  let lastTime = performance.now();
+  let envelopeOpened = false;
+  let envelopeOpenT = 0;
+
+  const envelopeRect = { x: WIDTH / 2 - 95, y: HEIGHT / 2 - 62, w: 190, h: 124 };
+
+  // Deterministic PRNG
+  let seed = 2027;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function uniform(a, b) { return a + (b - a) * rand(); }
+  function choice(arr) { return arr[Math.floor(rand() * arr.length)]; }
+
+  const particles = Array.from({ length: 130 }, () => ({
+    x: uniform(0, WIDTH),
+    y: uniform(0, HEIGHT),
+    depth: uniform(0.3, 1.0),
+    seed: uniform(0, TAU),
+  }));
+
+  const flowerPalette = [
+    [255, 95, 145],
+    [90, 195, 255],
+    [255, 210, 90],
+    [185, 120, 255],
+    [110, 235, 180],
+  ];
+
+  const flowers = Array.from({ length: 55 }, () => ({
+    x: uniform(40, WIDTH - 40),
+    y: uniform(40, HEIGHT - 40),
+    rad: uniform(14, 30),
+    col: choice(flowerPalette),
+    delay: uniform(0, 0.75),
+  }));
+
+  const vines = Array.from({ length: 18 }, () => ({
+    sx: rand() < 0.5 ? 0 : WIDTH,
+    sy: uniform(0, HEIGHT),
+    tilt: uniform(-0.4, 0.4),
+    delay: uniform(0, 0.65),
+  }));
+
+  function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function smoothstep(e0, e1, x) {
+    if (e0 === e1) return x >= e1 ? 1 : 0;
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  }
+  function lerpColor(c1, c2, t) {
+    t = clamp01(t);
+    return [
+      Math.round(lerp(c1[0], c2[0], t)),
+      Math.round(lerp(c1[1], c2[1], t)),
+      Math.round(lerp(c1[2], c2[2], t)),
+    ];
+  }
+  function rgba(c, a = 1) {
+    return `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${clamp01(a)})`;
+  }
+
+  function resize() {
+    const scale = Math.min(window.innerWidth / WIDTH, window.innerHeight / HEIGHT);
+    canvas.style.width = `${Math.floor(WIDTH * scale)}px`;
+    canvas.style.height = `${Math.floor(HEIGHT * scale)}px`;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function drawWaterBackground(t) {
+    ctx.fillStyle = "#060c16";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    const phase = ((t % SKIM_CYCLE_SECONDS) / SKIM_CYCLE_SECONDS) * TAU;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(16, 38, 62, 0.9)";
+    for (let lane = 0; lane < 12; lane++) {
+      const y0 = 45 + lane * 52;
+      ctx.beginPath();
+      for (let x = 0; x <= WIDTH + 24; x += 24) {
+        const wave = Math.sin(x * 0.014 + phase + lane * 0.7) * 11;
+        if (x === 0) ctx.moveTo(x, y0 + wave);
+        else ctx.lineTo(x, y0 + wave);
+      }
+      ctx.stroke();
+    }
+
+    for (const p of particles) {
+      const tw = 0.45 + 0.55 * Math.sin(t * 2.2 + p.seed);
+      const px = ((p.x + Math.sin(t * 0.4 + p.seed) * 18 * p.depth) % WIDTH + WIDTH) % WIDTH;
+      const py = ((p.y - t * 10 * p.depth) % HEIGHT + HEIGHT) % HEIGHT;
+      const r = Math.max(1, 2.6 * p.depth);
+      const col = lerpColor([45, 95, 130], [190, 230, 255], tw * p.depth);
+      ctx.fillStyle = rgba(col, 0.85);
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  function drawKoi(phaseOffset, c1, c2, t, mergeT, alpha) {
+    if (alpha <= 0.01) return;
+    const cx = WIDTH * 0.5;
+    const cy = HEIGHT * 0.54;
+    const orbitR = lerp(135, 0, smoothstep(0, 1, mergeT));
+    const angle = t * 1.15 + phaseOffset + mergeT * 3.2;
+    const x = cx + Math.cos(angle) * orbitR;
+    const y = cy + Math.sin(angle) * orbitR * 0.72;
+    const heading = angle + Math.PI * 0.5;
+    const scale = lerp(1.0, 0.35, mergeT);
+
+    ctx.save();
+    if (showGlow) {
+      ctx.shadowBlur = 16;
+      ctx.shadowColor = rgba(c1, 0.65);
+    }
+
+    const segments = 14;
+    for (let i = segments - 1; i >= 0; i--) {
+      const frac = i / (segments - 1);
+      const wave = Math.sin(t * 7.5 - i * 0.45 + phaseOffset) * (6 * (1 - frac * 0.5));
+      const px = x - Math.cos(heading) * (i * 7.5 * scale) + Math.cos(heading + Math.PI / 2) * wave * scale;
+      const py = y - Math.sin(heading) * (i * 7.5 * scale) + Math.sin(heading + Math.PI / 2) * wave * scale;
+      const radius = Math.max(2, (16 * (1 - frac * 0.72)) * scale);
+      const col = lerpColor(c1, c2, frac);
+      ctx.fillStyle = rgba(col, alpha * (1 - frac * 0.35));
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, TAU);
+      ctx.fill();
+    }
+
+    const finAngle = heading + Math.sin(t * 6 + phaseOffset) * 0.35;
+    ctx.strokeStyle = rgba(c2, 0.75 * alpha);
+    ctx.lineWidth = Math.max(2, 4 * scale);
+    for (const side of [-1, 1]) {
+      const a = finAngle + side * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * 26 * scale, y + Math.sin(a) * 26 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawButterfly(x, y, scale, flap, alpha) {
+    if (alpha <= 0.01) return;
+    const wingSpan = 68 * scale * (0.35 + 0.65 * Math.abs(Math.cos(flap)));
+    ctx.save();
+    if (showGlow) {
+      ctx.shadowBlur = 22;
+      ctx.shadowColor = "rgba(95, 205, 255, 0.75)";
+    }
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = `rgba(95, 205, 255, ${0.84 * alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + side * wingSpan * 1.15, y - 48 * scale);
+      ctx.lineTo(x + side * wingSpan * 0.95, y + 6 * scale);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(175, 120, 255, ${0.76 * alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y + 6 * scale);
+      ctx.lineTo(x + side * wingSpan * 0.75, y + 12 * scale);
+      ctx.lineTo(x + side * wingSpan * 0.45, y + 52 * scale);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = `rgba(240, 250, 255, ${0.95 * alpha})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 28 * scale);
+    ctx.lineTo(x, y + 36 * scale);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBlueRose(cx, cy, bloom, wilt, alpha) {
+    if (alpha <= 0.01 || bloom <= 0.01) return;
+    const droop = wilt * 85;
+    const topX = cx + wilt * 25;
+    const topY = cy + droop;
+
+    ctx.save();
+    ctx.strokeStyle = `rgba(30, 120, 95, ${0.82 * alpha})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(topX, topY);
+    ctx.lineTo(cx, HEIGHT * 0.86);
+    ctx.stroke();
+
+    if (showGlow) {
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = "rgba(80, 180, 255, 0.55)";
+    }
+    const petals = 7;
+    for (let i = 0; i < petals; i++) {
+      const ang = (i / petals) * TAU + bloom * 0.6;
+      const r = (14 + i * 7) * bloom * (1 - wilt * 0.35);
+      const px = topX + Math.cos(ang) * r;
+      const py = topY + Math.sin(ang) * r * 0.75 + wilt * 18;
+      let col = lerpColor([25, 110, 235], [110, 195, 255], i / petals);
+      col = lerpColor(col, [95, 95, 120], wilt * 0.75);
+      ctx.fillStyle = rgba(col, 0.82 * alpha);
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(4, 22 * bloom), 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawDragonAndWish(orbitT, flyOut, alpha) {
+    if (alpha <= 0.01) return;
+    const cx = WIDTH * 0.5;
+    const cy = HEIGHT * 0.45;
+    const rx = 260;
+    const ry = 145;
+    const angle = orbitT * 2.2 - Math.PI * 0.5;
+
+    const shownCount = Math.min(WISH_WORDS.length, Math.floor(orbitT * 2.6) + 1);
+    const sentence = WISH_WORDS.slice(0, shownCount).join(" ");
+
+    ctx.save();
+    ctx.globalAlpha = alpha * (1 - flyOut);
+    ctx.font = "bold 32px Tahoma, Segoe UI, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.direction = "rtl";
+    ctx.fillStyle = "#e1f5ff";
+    if (showGlow) {
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = "rgba(110, 210, 255, 0.75)";
+    }
+    ctx.fillText(sentence, WIDTH / 2, 108 - flyOut * 140);
+    ctx.restore();
+
+    ctx.save();
+    const fade = alpha * (1 - flyOut * 0.8);
+    if (showGlow) {
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = "rgba(90, 235, 255, 0.8)";
+    }
+    for (let seg = 17; seg >= 0; seg--) {
+      const a = angle - seg * 0.14;
+      const sx = cx + Math.cos(a) * rx;
+      const sy = cy + Math.sin(a) * ry - flyOut * (HEIGHT * 0.85);
+      const rad = Math.max(3, 16 - Math.floor(seg / 2));
+      ctx.fillStyle = `rgba(90, 235, 255, ${0.86 * fade})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, TAU);
+      ctx.fill();
+    }
+    const dx = cx + Math.cos(angle) * rx;
+    const dy = cy + Math.sin(angle) * ry - flyOut * (HEIGHT * 0.85);
+    ctx.fillStyle = `rgba(255, 245, 190, ${0.98 * fade})`;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 12, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnvelopeAndGarden(elapsedSec, alpha) {
+    if (alpha <= 0.01) return;
+    if (!envelopeOpened) {
+      const r = envelopeRect;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (showGlow) {
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = "rgba(255, 220, 150, 0.45)";
+      }
+      ctx.fillStyle = "#f0e4c8";
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+      ctx.fill();
+
+      ctx.fillStyle = "#d4bc91";
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x + r.w / 2, r.y + r.h / 2 + 8);
+      ctx.lineTo(r.x + r.w, r.y);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.font = "22px Tahoma, Segoe UI, Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.direction = "rtl";
+      ctx.fillStyle = "#dcebff";
+      ctx.fillText("اضغط على الجواب لفتحه", WIDTH / 2, r.y + r.h + 38);
+      ctx.restore();
+      return;
+    }
+
+    const progress = clamp01((elapsedSec - envelopeOpenT) / 3.2);
+    ctx.save();
+    for (const v of vines) {
+      const vp = smoothstep(v.delay, v.delay + 0.55, progress);
+      if (vp <= 0) continue;
+      const len = WIDTH * 0.65 * vp;
+      const dirX = v.sx === 0 ? 1 : -1;
+      const ex = v.sx + dirX * len;
+      const ey = v.sy + Math.sin(v.tilt * 6) * 65 * vp;
+      ctx.strokeStyle = `rgba(42, 145, 88, ${0.82 * alpha})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(v.sx, v.sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+
+    for (const f of flowers) {
+      const fp = smoothstep(f.delay, f.delay + 0.45, progress);
+      if (fp <= 0) continue;
+      ctx.fillStyle = rgba(f.col, 0.84 * alpha);
+      for (let k = 0; k < 6; k++) {
+        const ang = (k * TAU) / 6;
+        const px = f.x + Math.cos(ang) * f.rad * 0.65 * fp;
+        const py = f.y + Math.sin(ang) * f.rad * 0.65 * fp;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(2, f.rad * 0.42 * fp), 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = `rgba(255, 235, 130, ${0.95 * alpha})`;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, Math.max(2, f.rad * 0.25 * fp), 0, TAU);
+      ctx.fill();
+    }
+
+    const words = PEACE_SENTENCE.split(" ");
+    const shown = Math.max(1, Math.ceil(words.length * smoothstep(0.2, 0.95, progress)));
+    const txt = words.slice(0, shown).join(" ");
+    ctx.font = "bold 32px Tahoma, Segoe UI, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.direction = "rtl";
+    const metrics = ctx.measureText(txt);
+    const bw = metrics.width + 44;
+    const bh = 62;
+    ctx.fillStyle = `rgba(10, 18, 30, ${0.72 * alpha})`;
+    ctx.beginPath();
+    ctx.roundRect(WIDTH / 2 - bw / 2, HEIGHT / 2 - bh / 2, bw, bh, 12);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(255, 250, 240, ${alpha})`;
+    ctx.fillText(txt, WIDTH / 2, HEIGHT / 2 + 11);
+    ctx.restore();
+  }
+
+  function drawTimerScene(alpha) {
+    if (alpha <= 0.01) return;
+    const diffMs = NEW_YEAR_2027 - START_DATE;
+    const totalDays = Math.floor(diffMs / 86400000);
+    const months = Math.floor(totalDays / 30);
+    const remDays = totalDays % 30;
+    const hours = Math.floor((diffMs % 86400000) / 3600000);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = "center";
+    ctx.direction = "ltr";
+    if (showGlow) {
+      ctx.shadowBlur = 16;
+      ctx.shadowColor = "rgba(120, 210, 255, 0.55)";
+    }
+
+    ctx.font = "bold 26px Consolas, Courier New, monospace";
+    ctx.fillStyle = "#a5e1ff";
+    ctx.fillText("From 2026-05-10 to 2027-01-01", WIDTH / 2, 200);
+    ctx.fillText(`${totalDays} Days  |  ~${months} Months & ${remDays} Days  |  ${hours} Hours`, WIDTH / 2, 246);
+
+    ctx.font = "italic 36px Georgia, Times New Roman, serif";
+    ctx.fillStyle = "#ffdc91";
+    ctx.fillText("Friends for ever", WIDTH / 2, 330);
+
+    ctx.fillStyle = "#ebf5ff";
+    ctx.fillText("mohamed & Tola", WIDTH / 2, 382);
+    ctx.restore();
+  }
+
+  function drawFinale(alpha) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = "center";
+    ctx.direction = "ltr";
+    if (showGlow) {
+      ctx.shadowBlur = 28;
+      ctx.shadowColor = "rgba(255, 220, 120, 0.7)";
+    }
+    ctx.font = "bold 66px Georgia, Times New Roman, serif";
+    ctx.fillStyle = "#ffe182";
+    ctx.fillText("Happy New year", WIDTH / 2, HEIGHT / 2 - 20);
+
+    ctx.shadowColor = "rgba(120, 215, 255, 0.75)";
+    ctx.fillStyle = "#82dcff";
+    ctx.fillText("2027", WIDTH / 2, HEIGHT / 2 + 58);
+    ctx.restore();
+  }
+
+  function render() {
+    drawWaterBackground(elapsed);
+
+    const mergeT = smoothstep(2.2, 5.0, elapsed);
+    const koiAlpha = 1 - smoothstep(4.6, 5.8, elapsed);
+    drawKoi(0, [255, 198, 92], [240, 125, 42], elapsed, mergeT, koiAlpha);
+    drawKoi(Math.PI, [220, 235, 255], [120, 185, 255], elapsed, mergeT, koiAlpha);
+
+    const butterflyAlpha = smoothstep(4.5, 5.6, elapsed) * (1 - smoothstep(19.5, 21.5, elapsed));
+    const flyY = lerp(HEIGHT * 0.52, HEIGHT * 0.24, smoothstep(5.2, 8.5, elapsed));
+    drawButterfly(WIDTH * 0.5, flyY, 1.05, elapsed * 7, butterflyAlpha);
+
+    const roseBloom = smoothstep(6.5, 10.5, elapsed);
+    const roseWilt = smoothstep(17.5, 21.5, elapsed);
+    const roseAlpha = smoothstep(6.5, 7.8, elapsed) * (1 - smoothstep(20.2, 22.2, elapsed));
+    drawBlueRose(WIDTH * 0.5, HEIGHT * 0.58, roseBloom, roseWilt, roseAlpha);
+
+    const dragonAlpha = smoothstep(9.5, 10.8, elapsed) * (1 - smoothstep(19.2, 20.6, elapsed));
+    const orbitT = Math.max(0, elapsed - 9.5);
+    const flyOut = smoothstep(17.2, 19.8, elapsed);
+    drawDragonAndWish(orbitT, flyOut, dragonAlpha);
+
+    const envAlpha = smoothstep(21.0, 22.2, elapsed) * (1 - smoothstep(32.0, 33.5, elapsed));
+    drawEnvelopeAndGarden(elapsed, envAlpha);
+
+    const timerAlpha = smoothstep(33.0, 34.4, elapsed) * (1 - smoothstep(40.0, 41.5, elapsed));
+    drawTimerScene(timerAlpha);
+
+    const finaleAlpha = smoothstep(41.2, 42.8, elapsed);
+    drawFinale(finaleAlpha);
+  }
+
+  function loop(now) {
+    const dt = (now - lastTime) / 1000;
+    lastTime = now;
+    if (!paused) elapsed += dt;
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function resetAll() {
+    elapsed = 0;
+    envelopeOpened = false;
+    envelopeOpenT = 0;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const vx = ((e.clientX - rect.left) / rect.width) * WIDTH;
+    const vy = ((e.clientY - rect.top) / rect.height) * HEIGHT;
+    if (elapsed >= 20.5 && elapsed <= 34.0 && !envelopeOpened) {
+      const r = envelopeRect;
+      if (vx >= r.x - 40 && vx <= r.x + r.w + 40 && vy >= r.y - 40 && vy <= r.y + r.h + 40) {
+        envelopeOpened = true;
+        envelopeOpenT = elapsed;
+      }
+    }
+  });
+
+  document.getElementById("btnPause").addEventListener("click", (e) => {
+    paused = !paused;
+    e.target.textContent = paused ? "تشغيل" : "إيقاف";
+  });
+  document.getElementById("btnGlow").addEventListener("click", (e) => {
+    showGlow = !showGlow;
+    e.target.textContent = `التوهج: ${showGlow ? "ON" : "OFF"}`;
+  });
+  document.getElementById("btnReset").addEventListener("click", resetAll);
+  document.getElementById("btnNext").addEventListener("click", () => {
+    const checkpoints = [0, 6.5, 9.8, 17.5, 21.5, 33.5, 41.5];
+    const next = checkpoints.find((c) => c > elapsed + 0.3);
+    elapsed = next !== undefined ? next : 0;
+    if (elapsed < 21.5) {
+      envelopeOpened = false;
+      envelopeOpenT = 0;
+    }
+  });
+})();
+</script>
+</body>
+</html>
